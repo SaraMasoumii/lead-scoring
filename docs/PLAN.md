@@ -9,11 +9,11 @@ Each phase ends in a gate: something that can be run and that can fail.
 | 3 | Clean | One row per lead, typed, validated | Tests: duplicates collapse deterministically, impossible values become missing, input is not mutated |
 | 4 | Features | Fixed allow-list | Tests: changing the target, margin or ID cannot change the model matrix |
 | 5 | Model selection | Rolling-origin validation on April-July | Each curve grows the training history before a fixed validation month. Only validation scores drive selection. August remains separate. |
-| 6 | Final evaluation | Metrics with confidence intervals on August | The stored artifact is the one evaluated; its checksum is verified on load |
+| 6 | Final evaluation | Metrics with confidence intervals on August | Evaluate the saved artifact, keep tied scores together and handle unavailable outcomes without blocking scoring |
 | 7 | Scoring | `ml.lead_predictions`, `sales.call_queue` | One prediction per lead, valid scores and tiers, consecutive ranks in both the full batch and the held-out queue |
-| 8 | Monitoring | `ml.monitoring_metrics` | Tests: shifted input alerts, a shifted conversion rate alerts, zero buyers alert, unchanged data does not |
+| 8 | Monitoring | `ml.monitoring_metrics` | Tests separate conversion drift from calibration drift, handle zero purchases and defer checks without labels |
 | 9 | Reproducibility | Same input, same output | Two runs give the same model version, probabilities and chart files |
-| 10 | Integrity | `audit` | Stored scores are derived again from raw data; tests damage the data and expect a failure |
+| 10 | Integrity | `audit` | Replay full and partial batches, detect corrupted fields and independently check the ordered sales queue |
 | 11 | Docker | `docker compose up --build` | CI builds from a clean checkout, runs everything, then queries the database |
 
 ## Decisions fixed before looking at August performance

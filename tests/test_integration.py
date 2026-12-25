@@ -110,7 +110,24 @@ def test_full_pipeline(environment):
     predict(engine, settings, pd.Timestamp("2026-08-20"))
     recent = query(engine, "SELECT min(lead_created_at) AS first FROM sales.call_queue")
     assert recent["first"][0] >= pd.Timestamp("2026-08-20")
-    assert not monitor(engine, settings).empty
+    checks = monitor(engine, settings)
+    assert not checks.empty
+    model = load_active(engine, settings.artifacts_dir)
+    observed = source.drop_duplicates("Lead ID").query("`Created At` < '2026-08-01'")
+    assert model.training_conversion_rate == pytest.approx(observed["Completed Purchase"].mean())
+    assert monitor(engine, settings, pd.Timestamp("2026-08-28")).empty
+    assert not (settings.charts_dir / "09_monitoring.png").exists()
+    audit(engine, settings)
+    # Changing the recorded cutoff must invalidate the replay of a partial run.
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "UPDATE ml.scoring_runs SET scoring_since = '2026-08-21' "
+                "WHERE scoring_since IS NOT NULL"
+            )
+        )
+    with pytest.raises(AuditError, match="Lead IDs"):
+        audit(engine, settings)
 
     # An artifact that was altered after registration is refused.
     artifact = next(settings.artifacts_dir.rglob("model.joblib"))
@@ -202,8 +219,21 @@ def test_leads_without_an_outcome_can_be_scored(environment):
     source = source.astype({"Completed Purchase": object})
     source.loc[source["Created At"] >= "2026-08-01", "Completed Purchase"] = ""
     source.to_csv(settings.data_path, index=False)
-    for command in ("load", "train", "predict", "monitor"):
-        assert cli.main([command]) == 0
+    settings.ensure_output_dirs()
+    stale = [settings.charts_dir / "07_calibration.png", settings.reports_dir / "capacity.csv"]
+    for path in stale:
+        path.write_text("stale")
+    assert cli.main(["run-all"]) == 0
+    report = json.loads((settings.reports_dir / "evaluation.json").read_text())
+    assert report["status"] == "awaiting_labels" and report["metrics"] is None
+    assert report["labelled_leads"] == 0 and report["pending_leads"] > 0
+    assert "NaN" not in (settings.reports_dir / "evaluation.json").read_text()
+    assert not any(path.exists() for path in stale)
+    assert query(engine, "SELECT test_metrics FROM ml.model_versions").test_metrics.isna().all()
+    assert set(pd.read_csv(settings.reports_dir / "monitoring.csv").check_type) == {
+        "input",
+        "score",
+    }
     assert query(engine, "SELECT count(*) AS n FROM sales.call_queue")["n"][0] > 0
 
 
@@ -214,11 +244,27 @@ def test_monitoring_fails_the_run_when_purchases_collapse(environment, buyers):
     source.loc[recent, "Completed Purchase"] = 0
     source.loc[recent[:buyers], "Completed Purchase"] = 1
     source.to_csv(settings.data_path, index=False)
-    for command in ("load", "train"):
-        assert cli.main([command]) == 0
+    if buyers == 0:
+        settings.ensure_output_dirs()
+        stale = [settings.charts_dir / f for f in ("06_cumulative_gains.png", "07_calibration.png")]
+        for path in stale:
+            path.write_text("stale")
+        assert cli.main(["run-all"]) == 0
+        assert not any(path.exists() for path in stale)
+        report = json.loads((settings.reports_dir / "evaluation.json").read_text())
+        assert report["status"] == "no_buyers"
+        assert report["metrics"]["lift_at_10pct"] is None
+        assert report["metrics"]["conversion_rate"] == 0
+        assert report["recalibration_backtest"] is None
+        assert pd.read_csv(settings.reports_dir / "capacity.csv").recall.isna().all()
+        assert query(engine, "SELECT count(*) AS n FROM sales.call_queue")["n"][0] > 0
+        assert "alert" in pd.read_csv(settings.reports_dir / "monitoring.csv").status.tolist()
+    else:
+        for command in ("load", "train"):
+            assert cli.main([command]) == 0
     assert cli.main(["monitor", "--fail-on-alert"]) == 2
     stored = query(engine, "SELECT * FROM ml.monitoring_metrics WHERE metric = 'conversion_rate'")
-    assert stored["status"].tolist() == ["alert"]
+    assert set(stored["status"]) == {"alert"}
 
 
 def test_every_stage_works_when_the_sales_rule_is_the_best_model(environment, rule_source):
@@ -255,3 +301,53 @@ def test_commands_explain_what_is_missing(environment):
     load_csv(engine, settings.data_path)
     with pytest.raises(RuntimeError, match="'train' command"):
         cli.main(["predict"])
+
+
+def test_audit_checks_order_membership_value_and_reasons(environment):
+    engine, settings, _ = environment
+    for stage in ("load", "train", "predict", "audit"):
+        assert cli.main([stage]) == 0
+
+    # Swap the first two ranks without violating the database uniqueness constraint.
+    with engine.begin() as conn:
+        for old, new in ((1, 999999), (2, 1), (999999, 2)):
+            conn.execute(
+                text(
+                    "UPDATE ml.lead_predictions SET priority_rank=:new " "WHERE priority_rank=:old"
+                ),
+                dict(old=old, new=new),
+            )
+    with pytest.raises(AuditError, match="priority_rank"):
+        audit(engine, settings)
+
+    for field, expr in (
+        ("is_out_of_sample", "NOT is_out_of_sample"),
+        ("expected_value", "expected_value + 1"),
+        ("top_reasons", "ARRAY['wrong reason']"),
+        ("priority_tier", "CASE priority_tier WHEN 'high' THEN 'low' ELSE 'high' END"),
+        ("lead_created_at", "lead_created_at + interval '1 minute'"),
+        ("predicted_at", "predicted_at + interval '1 minute'"),
+    ):
+        run_id = predict(engine, settings)
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    f"UPDATE ml.lead_predictions SET {field}={expr} "
+                    "WHERE priority_rank=1 AND run_id=:run_id"
+                ),
+                {"run_id": run_id},
+            )
+        with pytest.raises(AuditError, match=field):
+            audit(engine, settings)
+
+    predict(engine, settings)
+    with engine.begin() as conn:
+        conn.execute(text("ALTER VIEW sales.call_queue RENAME TO original_queue"))
+        conn.execute(
+            text(
+                "CREATE VIEW sales.call_queue AS SELECT * FROM sales.original_queue "
+                "WHERE priority_rank>1"
+            )
+        )
+    with pytest.raises(AuditError, match="Sales queue"):
+        audit(engine, settings)

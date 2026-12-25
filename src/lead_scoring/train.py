@@ -47,6 +47,8 @@ def _fit_fold(
     train: pd.DataFrame, validation: pd.DataFrame, algorithm: str, feature_set: str
 ) -> tuple[dict, dict, np.ndarray]:
     """Fit preprocessing and the model from scratch, using only the training window."""
+    if train["completed_purchase"].nunique() < 2:
+        raise ValueError("Training needs both buyers and non-buyers")
     x_train = build_features(train, feature_set)
     y_train = train["completed_purchase"].to_numpy()
     pipeline = CANDIDATES[algorithm](feature_set)
@@ -78,6 +80,8 @@ def cross_validate(
 ) -> CrossValidation:
     metrics, predictions, gaps = [], [], []
     for fold in rolling_origin_folds(development, experiment):
+        if fold.validation["completed_purchase"].nunique() < 2:
+            raise ValueError(f"Model selection needs buyers and non-buyers in {fold.name}")
         training, validation, p = _fit_fold(fold.train, fold.validation, algorithm, feature_set)
         metrics.append({"fold": fold.name, **validation})
         gaps.extend(metric_gaps(algorithm, fold.name, training, validation))
@@ -195,6 +199,7 @@ def train(engine: Engine, settings: Settings, experiment: Experiment) -> ModelBu
         training_start=development["created_at"].min(),
         training_end=experiment.test_start,
         training_rows=len(development),
+        training_conversion_rate=float(development["completed_purchase"].mean()),
         validation_metrics=results[algorithm].metrics[REPORTED].mean().to_dict(),
     )
     path = save_and_activate(engine, settings.artifacts_dir, bundle)

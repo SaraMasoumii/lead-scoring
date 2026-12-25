@@ -28,9 +28,10 @@ def audit(engine: Engine, settings: Settings) -> None:
     1. Every recorded file still has all its rows.
     2. Every scoring run still has all its predictions.
     3. The latest run, derived again from the same raw data with the same model version,
-       gives the same scores and tiers.
+       gives the same leads, fields and order, including both ranks in sales.call_queue.
     """
-    with engine.connect() as connection:
+    # A concurrent prediction must not change the view between the two reads.
+    with engine.connect().execution_options(isolation_level="REPEATABLE READ") as connection:
         incomplete = pd.read_sql(
             text(
                 """
@@ -54,24 +55,60 @@ def audit(engine: Engine, settings: Settings) -> None:
         if run is None:
             raise RuntimeError("There is no scoring run to audit. Run the 'predict' command first.")
         stored = pd.read_sql(
-            text(
-                "SELECT lead_id, purchase_probability, priority_tier "
-                "FROM ml.lead_predictions WHERE run_id = :run_id"
-            ),
+            text("SELECT * FROM ml.lead_predictions WHERE run_id = :run_id"),
             connection,
             params={"run_id": run.run_id},
         ).set_index("lead_id")
+        queue = pd.read_sql(
+            text(
+                "SELECT lead_id, priority_rank, daily_rank FROM sales.call_queue "
+                "ORDER BY priority_rank"
+            ),
+            connection,
+        )
 
     bundle = load_version(engine, settings.artifacts_dir, run.model_version)
     leads, _ = clean_leads(read_raw_leads(engine, through=run.data_through))
-    again = score_leads(bundle, leads).set_index("lead_id").reindex(stored.index)
-    same = np.isclose(
-        stored["purchase_probability"], again["purchase_probability"], rtol=0, atol=TOLERANCE
-    ) & (stored["priority_tier"] == again["priority_tier"])
-    if not same.all():
-        examples = ", ".join(stored.index[~same][:5])
-        raise AuditError(
-            f"{int((~same).sum())} of {len(stored)} predictions in run {run.run_id} "
-            f"cannot be reproduced, for example {examples}"
-        )
-    log.info("Audit passed: all rows present, %d predictions reproduced", len(stored))
+    if run.scoring_since is not None:
+        leads = leads[leads["created_at"] >= run.scoring_since]
+    if leads.empty or set(leads["lead_id"]) != set(stored.index):
+        raise AuditError("Lead IDs differ from the batch selected by the recorded cutoff")
+    expected = score_leads(bundle, leads).set_index("lead_id")
+    stored = stored.loc[expected.index]
+    expected["model_version"] = run.model_version
+    expected["predicted_at"] = run.predicted_at
+    for field in expected:
+        actual, wanted = stored[field], expected[field]
+        if field in ("purchase_probability", "expected_value"):
+            same = np.isclose(
+                actual.to_numpy(dtype=float),
+                wanted.to_numpy(dtype=float),
+                atol=TOLERANCE,
+                rtol=0,
+                equal_nan=field == "expected_value",
+            )
+        elif field == "top_reasons":
+            same = actual.map(tuple) == wanted.map(tuple)
+        else:
+            same = actual == wanted
+        if not same.all():
+            examples = ", ".join(expected.index[~same][:5])
+            raise AuditError(f"Incorrect {field} in run {run.run_id}, e.g. {examples}")
+
+    # Derive the ordering from unrounded scores, independently of both stored ranks.
+    ranked = expected.reset_index().sort_values(
+        ["purchase_probability", "lead_id"], ascending=[False, True], ignore_index=True
+    )
+    if ranked["priority_rank"].tolist() != list(range(1, len(ranked) + 1)):
+        raise AuditError("Batch ranks do not follow probability and lead ID")
+    held_out = ranked[ranked["lead_created_at"] >= bundle.training_end]
+    daily = held_out.groupby(held_out["lead_created_at"].dt.date).cumcount() + 1
+    if (
+        queue["lead_id"].tolist() != held_out["lead_id"].tolist()
+        or queue["priority_rank"].tolist() != list(range(1, len(held_out) + 1))
+        or queue["daily_rank"].tolist() != daily.tolist()
+    ):
+        raise AuditError("Sales queue membership or ranks differ from the replay")
+    log.info(
+        "Audit passed: %d predictions and %d queue positions verified", len(stored), len(queue)
+    )

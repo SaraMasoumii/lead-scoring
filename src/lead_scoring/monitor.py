@@ -23,6 +23,7 @@ from lead_scoring.reporting import write_csv
 log = logging.getLogger(__name__)
 
 PSI_WARNING, PSI_ALERT = 0.10, 0.25  # conventional population-stability thresholds
+CONVERSION_WARNING, CONVERSION_ALERT = 0.10, 0.20  # relative change from training
 CALIBRATION_WARNING, CALIBRATION_ALERT = 0.10, 0.20  # relative gap, predicted vs observed
 AUC_WARNING, AUC_ALERT = 0.03, 0.05  # drop from validation
 MIN_BUYERS = 100  # below this, a ranking metric or a recalibration is mostly noise
@@ -44,6 +45,8 @@ def population_stability_index(reference: pd.Series, current: pd.Series) -> floa
 
 
 def status(value: float, warning: float, alert: float) -> str:
+    # Ratios such as 0.08 / 0.10 can land just below a threshold in binary arithmetic.
+    value = round(value, 12)
     if value >= alert:
         return "alert"
     return "warning" if value >= warning else "ok"
@@ -62,40 +65,53 @@ def run_checks(bundle: ModelBundle, reference: pd.DataFrame, current: pd.DataFra
     psi = population_stability_index(score(reference), score(current))
     rows.append(("score", "psi:prediction", psi, status(psi, PSI_WARNING, PSI_ALERT)))
 
-    return pd.DataFrame(
-        [*rows, *_outcome_checks(bundle, score, with_known_outcome(current))],
+    # Legacy artifacts predate the frozen training rate.
+    baseline = bundle.training_conversion_rate
+    if baseline is None:
+        baseline = float(reference["completed_purchase"].mean())
+    checks = pd.DataFrame(
+        [*rows, *_outcome_checks(bundle, score, with_known_outcome(current), baseline)],
         columns=["check_type", "metric", "value", "status"],
     )
+    checks["reference_value"] = checks["metric"].map(
+        {
+            "conversion_rate": baseline,
+            "predicted_to_observed": 1.0,
+            "roc_auc": bundle.validation_metrics["roc_auc"],
+        }
+    )
+    return checks
 
 
 def _outcome_checks(
-    bundle: ModelBundle, score: Callable[[pd.DataFrame], pd.Series], known: pd.DataFrame
+    bundle: ModelBundle,
+    score: Callable[[pd.DataFrame], pd.Series],
+    known: pd.DataFrame,
+    baseline: float,
 ) -> list[tuple[str, str, float, str]]:
-    """Compare known outcomes with the predictions for the same leads.
-
-    Whether there is enough data depends on how many purchases were *expected*. Requiring a
-    number of actual purchases would silence the check exactly when purchases collapse.
-    """
+    """Each rate check uses its own expectation for the volume gate and comparison."""
     predicted = score(known) if len(known) else pd.Series(dtype=float)
     expected = float(predicted.sum())
-    if expected < MIN_EXPECTED_BUYERS:
-        log.info(
-            "Outcome checks are waiting for data: %d leads with a known outcome, "
-            "%.0f purchases expected among them, need %d",
-            len(known),
-            expected,
-            MIN_EXPECTED_BUYERS,
-        )
-        return []
-
     outcome = known["completed_purchase"].to_numpy()
     buyers, others = int(outcome.sum()), int((outcome == 0).sum())
-    # Without a single buyer the ratio is undefined, but the drop is as bad as it can be.
-    gap = abs(expected / buyers - 1) if buyers else float("inf")
-    calibration = status(gap, CALIBRATION_WARNING, CALIBRATION_ALERT)
-    rows = [("outcome", "conversion_rate", buyers / len(known), calibration)]
-    if buyers:
-        rows.append(("outcome", "predicted_to_observed", expected / buyers, calibration))
+    rows = []
+    # The conversion check must still work when the model itself predicts very few buyers.
+    if round(len(known) * baseline, 10) >= MIN_EXPECTED_BUYERS:
+        rate = buyers / len(known)
+        change = abs(rate / baseline - 1)
+        severity = status(change, CONVERSION_WARNING, CONVERSION_ALERT)
+        rows.append(("outcome", "conversion_rate", rate, severity))
+    if round(expected, 10) >= MIN_EXPECTED_BUYERS:
+        if buyers:
+            ratio = expected / buyers
+            severity = status(abs(ratio - 1), CALIBRATION_WARNING, CALIBRATION_ALERT)
+            rows.append(("outcome", "predicted_to_observed", ratio, severity))
+        elif not rows:
+            # There is no finite ratio. Surface a collapse even without a usable baseline.
+            rows.append(("outcome", "zero_purchases", 0.0, "alert"))
+    if not rows:
+        log.info("Rate checks are waiting for data: %d labelled leads", len(known))
+
     if min(buyers, others) >= MIN_BUYERS:
         auc = float(roc_auc_score(outcome, predicted))
         drop = bundle.validation_metrics["roc_auc"] - auc
@@ -115,13 +131,14 @@ def monitor(engine: Engine, settings: Settings, since: pd.Timestamp | None = Non
     if reference.empty:
         raise RuntimeError("raw.leads no longer holds the leads this model was trained on")
     if len(current) < MIN_LEADS:
-        raise RuntimeError(
-            f"Only {len(current)} leads after training in this window; "
-            f"drift checks need at least {MIN_LEADS}. Use an earlier --since."
-        )
+        log.info("Drift checks deferred: %d leads, need %d", len(current), MIN_LEADS)
+        empty = pd.DataFrame(columns=["check_type", "metric", "value", "status", "reference_value"])
+        write_csv(empty, settings.reports_dir / "monitoring.csv")
+        (settings.charts_dir / "09_monitoring.png").unlink(missing_ok=True)
+        return empty
     checks = run_checks(bundle, reference, current)
 
-    stored = checks.assign(
+    stored = checks.drop(columns="reference_value").assign(
         checked_at=datetime.now(UTC),
         model_version=bundle.model_version,
         window_start=current["created_at"].min(),

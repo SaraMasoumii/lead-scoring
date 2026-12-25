@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -5,7 +7,7 @@ import pytest
 from lead_scoring.config import EXPERIMENT
 from lead_scoring.features import build_features
 from lead_scoring.modeling import CANDIDATES
-from lead_scoring.monitor import population_stability_index, run_checks
+from lead_scoring.monitor import population_stability_index, run_checks, status
 from lead_scoring.registry import ModelBundle
 from lead_scoring.splits import split_development_test
 
@@ -101,3 +103,49 @@ def test_outcome_checks_wait_for_labels(setting, caplog, labelled):
         checks = run_checks(bundle, reference, current)
     assert "waiting for data" in caplog.text
     assert set(checks["check_type"]) == {"input", "score"}
+
+
+@pytest.mark.parametrize(
+    ("baseline", "prediction", "cr_status", "calibration_status"),
+    [
+        (0.20, 0.10, "alert", "ok"),
+        (0.10, 0.15, "ok", "alert"),
+        (0.20, 0.01, "alert", None),
+        (0.01, 0.15, None, "alert"),
+    ],
+)
+def test_rate_and_calibration_have_separate_references_and_volume_gates(
+    setting, monkeypatch, baseline, prediction, cr_status, calibration_status
+):
+    bundle, reference, current = setting
+    bundle = replace(bundle, training_conversion_rate=baseline)
+    current["completed_purchase"] = np.arange(len(current)) % 10 == 0
+    # A correction to raw labels must not change the rate frozen at training.
+    reference = reference.assign(completed_purchase=1)
+    monkeypatch.setattr(
+        "lead_scoring.monitor.predict_probability", lambda model, x: np.full(len(x), prediction)
+    )
+    result = statuses(run_checks(bundle, reference, current))
+    assert result.get("conversion_rate") == cr_status
+    assert result.get("predicted_to_observed") == calibration_status
+
+
+def test_relative_changes_at_the_exact_threshold():
+    assert status(abs(0.08 / 0.1 - 1), 0.1, 0.2) == "alert"
+    assert status(abs(0.09 / 0.1 - 1), 0.1, 0.2) == "warning"
+
+
+def test_current_rate_and_predictions_use_only_labelled_leads(setting, monkeypatch):
+    bundle, reference, current = setting
+    bundle = replace(bundle, training_conversion_rate=0.1)
+    current["completed_purchase"] = np.nan
+    current.loc[current.index[:1000], "completed_purchase"] = (np.arange(1000) % 10 == 0).astype(
+        float
+    )
+    monkeypatch.setattr(
+        "lead_scoring.monitor.predict_probability", lambda model, x: np.full(len(x), 0.1)
+    )
+    result = run_checks(bundle, reference, current).set_index("metric")
+    assert result.loc["conversion_rate", "value"] == pytest.approx(0.1)
+    assert result.loc["conversion_rate", "reference_value"] == pytest.approx(0.1)
+    assert result.loc["predicted_to_observed", "value"] == pytest.approx(1.0)

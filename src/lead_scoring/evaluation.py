@@ -33,31 +33,35 @@ def precision_at(y: np.ndarray, p: np.ndarray, share: float) -> float:
 
 
 def calibration_table(y: np.ndarray, p: np.ndarray, bins: int = 10) -> pd.DataFrame:
-    """Predicted against observed conversion in equally sized groups of leads."""
+    """Use one group per distinct score up to the bin limit. Never split equal scores."""
     frame = pd.DataFrame({"observed": np.asarray(y), "predicted": np.asarray(p)})
-    group = pd.qcut(frame["predicted"].rank(method="first"), bins, labels=False)
+    group = frame["predicted"]
+    if group.nunique() > bins:
+        group = pd.qcut(group, bins, labels=False, duplicates="drop")
     table = frame.groupby(group).agg(
         leads=("observed", "size"), predicted=("predicted", "mean"), observed=("observed", "mean")
     )
     return table.reset_index(drop=True)
 
 
-def score_metrics(y: np.ndarray, p: np.ndarray) -> dict[str, float]:
+def score_metrics(y: np.ndarray, p: np.ndarray) -> dict[str, float | None]:
     y, p = np.asarray(y, dtype=int), np.asarray(p, dtype=float)
+    rate = float(y.mean())
+    precision = precision_at(y, p, 0.10)
     table = calibration_table(y, p)
     error = np.average((table["predicted"] - table["observed"]).abs(), weights=table["leads"])
     return {
         "leads": len(y),
-        "conversion_rate": float(y.mean()),
-        "pr_auc": float(average_precision_score(y, p)),
-        "roc_auc": float(roc_auc_score(y, p)),
+        "conversion_rate": rate,
+        "pr_auc": float(average_precision_score(y, p)) if rate else None,
+        "roc_auc": float(roc_auc_score(y, p)) if 0 < rate < 1 else None,
         "brier": float(brier_score_loss(y, p)),
         "log_loss": float(log_loss(y, p, labels=[0, 1])),
         "mean_prediction": float(p.mean()),
-        "predicted_to_observed": float(p.mean() / y.mean()),
+        "predicted_to_observed": float(p.mean() / rate) if rate else None,
         "calibration_error": float(error),
-        "precision_at_10pct": precision_at(y, p, 0.10),
-        "lift_at_10pct": precision_at(y, p, 0.10) / float(y.mean()),
+        "precision_at_10pct": precision,
+        "lift_at_10pct": precision / rate if rate else None,
     }
 
 
@@ -69,6 +73,7 @@ def capacity_table(
     `ranking` may be any score. `margin` is what each lead is worth if it buys.
     """
     earned, rows = np.asarray(y) * np.nan_to_num(margin), []
+    total_buyers, total_margin = float(np.sum(y)), float(earned.sum())
     for share in shares:
         calls = calls_at(share, len(y))
         buyers = reached(y, ranking, calls)
@@ -79,9 +84,11 @@ def capacity_table(
                 "buyers_reached": buyers,
                 "buyers_if_random": calls * float(np.mean(y)),
                 "precision": buyers / calls,
-                "recall": buyers / float(np.sum(y)),
-                "lift": buyers / calls / float(np.mean(y)),
-                "share_of_buyer_margin": reached(earned, ranking, calls) / float(earned.sum()),
+                "recall": buyers / total_buyers if total_buyers else None,
+                "lift": buyers / calls / float(np.mean(y)) if total_buyers else None,
+                "share_of_buyer_margin": (
+                    reached(earned, ranking, calls) / total_margin if total_margin else None
+                ),
             }
         )
     return pd.DataFrame(rows)
@@ -98,6 +105,15 @@ def extra_buyers(
     def gain(rows: np.ndarray) -> list[float]:
         return [reached(y[rows], p[rows], c) - reached(y[rows], other[rows], c) for c in calls]
 
+    if y.min() == y.max():
+        return pd.DataFrame(
+            {
+                "share_called": shares,
+                "extra_buyers": gain(np.arange(len(y))),
+                "low": None,
+                "high": None,
+            }
+        )
     draws = [gain(rng.integers(0, len(y), len(y))) for _ in range(repeats)]
     low, high = np.percentile(np.array(draws), [2.5, 97.5], axis=0)
     everyone = np.arange(len(y))
@@ -121,8 +137,10 @@ def buyers_with_daily_calls(
 
 def bootstrap_intervals(
     y: np.ndarray, p: np.ndarray, metrics: Sequence[str], repeats: int = 500
-) -> dict[str, list[float]]:
-    """95% percentile intervals from resampling leads."""
+) -> dict[str, list[float] | None]:
+    """Withhold intervals if the sample is constant or a required statistic is undefined."""
+    if np.min(y) == np.max(y):
+        return dict.fromkeys(metrics)
     rng = np.random.default_rng(RANDOM_SEED)
     y, p = np.asarray(y), np.asarray(p)
     draws = []
@@ -130,8 +148,10 @@ def bootstrap_intervals(
         sample = rng.integers(0, len(y), len(y))
         result = score_metrics(y[sample], p[sample])
         draws.append([result[m] for m in metrics])
-    low, high = np.percentile(np.array(draws), [2.5, 97.5], axis=0)
-    return {m: [float(a), float(b)] for m, a, b in zip(metrics, low, high, strict=True)}
+    return {
+        name: np.percentile(values, [2.5, 97.5]).tolist() if None not in values else None
+        for name, values in zip(metrics, zip(*draws, strict=True), strict=True)
+    }
 
 
 def segment_table(leads: pd.DataFrame, p: np.ndarray, columns: Sequence[str]) -> pd.DataFrame:
@@ -153,7 +173,9 @@ def segment_table(leads: pd.DataFrame, p: np.ndarray, columns: Sequence[str]) ->
                     "roc_auc": roc_auc_score(y, group["_p"]),
                 }
             )
-    return pd.DataFrame(rows)
+    return pd.DataFrame(
+        rows, columns=["segment", "value", "leads", "conversion_rate", "mean_prediction", "roc_auc"]
+    )
 
 
 def intercept_shift(y: np.ndarray, p: np.ndarray, iterations: int = 50) -> float:

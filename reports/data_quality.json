@@ -15,17 +15,24 @@
     "2026-07": 0.09355,
     "2026-08": 0.07377
   },
+  "pending_outcomes": 0,
   "missing_values": {
     "city": {
-      "count": 936,
+      "raw_rows": 936,
+      "clean_leads": 932,
+      "labelled_clean_leads": 932,
       "conversion_rate": 0.103
     },
     "price": {
-      "count": 930,
+      "raw_rows": 930,
+      "clean_leads": 928,
+      "labelled_clean_leads": 928,
       "conversion_rate": 0.09591
     },
     "discount_percent": {
-      "count": 542,
+      "raw_rows": 542,
+      "clean_leads": 541,
+      "labelled_clean_leads": 541,
       "conversion_rate": 0.08503
     }
   },

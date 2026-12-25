@@ -70,6 +70,9 @@ CREATE TABLE IF NOT EXISTS ml.scoring_runs (
     data_through   BIGINT NOT NULL REFERENCES raw.ingestions
 );
 
+-- Existing installations also need the exact cutoff to replay partial batches.
+ALTER TABLE ml.scoring_runs ADD COLUMN IF NOT EXISTS scoring_since TIMESTAMP;
+
 -- Append-only: each run is kept, so any past priority list can be explained later.
 CREATE TABLE IF NOT EXISTS ml.lead_predictions (
     run_id                UUID NOT NULL REFERENCES ml.scoring_runs ON DELETE CASCADE,

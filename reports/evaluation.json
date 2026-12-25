@@ -1,9 +1,20 @@
 {
-  "model_version": "1.0.0-logistic-de22361cc6",
+  "model_version": "1.0.0-logistic-7a1a6d7963",
   "test_period": [
     "2026-08-01 00:02:00",
     "2026-08-28 23:58:00"
   ],
+  "labelled_leads": 9380,
+  "pending_leads": 0,
+  "validation_metrics": {
+    "pr_auc": 0.20821,
+    "roc_auc": 0.71419,
+    "log_loss": 0.28863,
+    "brier": 0.08141,
+    "calibration_error": 0.00665,
+    "precision_at_10pct": 0.25072
+  },
+  "status": "ok",
   "metrics": {
     "leads": 9380,
     "conversion_rate": 0.07377,
@@ -34,14 +45,6 @@
       1.21589,
       1.38377
     ]
-  },
-  "validation_metrics": {
-    "pr_auc": 0.20821,
-    "roc_auc": 0.71419,
-    "log_loss": 0.28863,
-    "brier": 0.08141,
-    "calibration_error": 0.00665,
-    "precision_at_10pct": 0.25072
   },
   "business_rule_metrics": {
     "leads": 9380,

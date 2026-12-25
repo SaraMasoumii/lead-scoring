@@ -4,7 +4,9 @@ import pytest
 
 from lead_scoring.evaluation import (
     apply_shift,
+    bootstrap_intervals,
     buyers_with_daily_calls,
+    calibration_table,
     capacity_table,
     extra_buyers,
     intercept_shift,
@@ -92,3 +94,49 @@ def test_tier_boundaries_are_inclusive():
 )
 def test_reasons_are_readable(feature, value, expected):
     assert describe(feature, value) == expected
+
+
+def test_equal_scores_are_one_group_whatever_the_order():
+    y = np.repeat([1, 0], [10, 90])
+    p = np.full(100, 0.1)
+    assert calibration_table(y, p)["leads"].tolist() == [100]
+    assert score_metrics(y, p)["calibration_error"] == pytest.approx(0)
+    assert score_metrics(np.tile([1] + [0] * 9, 10), p)["calibration_error"] == pytest.approx(0)
+
+
+@pytest.mark.parametrize("levels", [8, 24])
+def test_equal_probabilities_never_straddle_a_calibration_boundary(levels):
+    p = np.repeat(np.linspace(0.01, 0.99, levels), 20)
+    y = np.tile([0, 1], len(p) // 2)
+    order = np.random.default_rng(42).permutation(len(p))
+    table = calibration_table(y, p)
+    assert len(table) == min(levels, 10)
+    assert table["leads"].sum() == len(p)
+    assert (table["leads"] % 20 == 0).all()
+    pd.testing.assert_frame_equal(table, calibration_table(y[order], p[order]))
+
+
+def test_single_class_and_empty_margin_have_no_infinite_metrics():
+    p = np.full(100, 0.1)
+    y = np.zeros(100)
+    metrics = score_metrics(y, p)
+    assert metrics["precision_at_10pct"] == metrics["conversion_rate"] == 0
+    assert metrics["brier"] == pytest.approx(0.01)
+    for name in ("roc_auc", "pr_auc", "lift_at_10pct", "predicted_to_observed"):
+        assert metrics[name] is None
+    row = capacity_table(y, p, [0.1], np.ones(100)).iloc[0]
+    assert row[["recall", "lift", "share_of_buyer_margin"]].isna().all()
+    buyers = np.ones(100)
+    assert score_metrics(buyers, p)["roc_auc"] is None
+    assert capacity_table(buyers, p, [0.1], np.zeros(100)).share_of_buyer_margin.isna().all()
+
+
+def test_bootstrap_with_a_single_buyer_does_not_invent_an_interval():
+    result = bootstrap_intervals(
+        np.array([1, 0, 0]),
+        np.array([0.8, 0.4, 0.2]),
+        ["roc_auc", "precision_at_10pct"],
+        repeats=30,
+    )
+    assert result["roc_auc"] is None
+    assert result["precision_at_10pct"] is not None

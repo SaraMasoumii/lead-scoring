@@ -130,13 +130,15 @@ def predict(engine: Engine, settings: Settings, since: pd.Timestamp | None = Non
         connection.execute(
             text(
                 "INSERT INTO ml.scoring_runs "
-                "(run_id, model_version, predicted_at, lead_count, data_through) "
-                "VALUES (:run_id, :model_version, :predicted_at, :lead_count, :data_through)"
+                "(run_id, model_version, predicted_at, lead_count, data_through, scoring_since) "
+                "VALUES (:run_id, :model_version, :predicted_at, :lead_count, "
+                ":data_through, :scoring_since)"
             ),
             {
                 **run,
                 "lead_count": len(scored),
                 "data_through": int(raw["ingestion_id"].max()),
+                "scoring_since": since.to_pydatetime() if since is not None else None,
             },
         )
         copy_rows(connection, "ml.lead_predictions", [*run, *scored.columns], rows)

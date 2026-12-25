@@ -37,6 +37,7 @@ class ModelBundle:
     training_end: pd.Timestamp  # exclusive
     training_rows: int
     validation_metrics: dict
+    training_conversion_rate: float | None = None  # Older bundles lack this snapshot.
 
 
 def model_version(development: pd.DataFrame, algorithm: str, experiment: Experiment) -> str:
@@ -144,14 +145,17 @@ def _deactivate_current(connection: Connection) -> None:
     connection.execute(text("UPDATE ml.model_versions SET is_active = FALSE WHERE is_active"))
 
 
-def save_test_metrics(engine: Engine, version: str, metrics: dict) -> None:
+def save_test_metrics(engine: Engine, version: str, metrics: dict | None) -> None:
     with engine.begin() as connection:
         connection.execute(
             text(
                 "UPDATE ml.model_versions SET test_metrics = CAST(:metrics AS JSONB) "
                 "WHERE model_version = :version"
             ),
-            {"metrics": json.dumps(metrics), "version": version},
+            {
+                "metrics": json.dumps(metrics, allow_nan=False) if metrics is not None else None,
+                "version": version,
+            },
         )
 
 

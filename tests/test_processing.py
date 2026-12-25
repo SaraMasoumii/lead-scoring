@@ -2,6 +2,7 @@ import numpy as np
 import pandas as pd
 
 from lead_scoring.processing import clean_leads, with_known_outcome
+from lead_scoring.profile import missing_summary
 
 
 def test_repeated_lead_keeps_first_sighting(raw):
@@ -59,3 +60,25 @@ def test_unknown_outcomes_are_excluded_from_training_data(raw):
     known = with_known_outcome(clean_leads(raw)[0])
     assert len(known) == len(raw) - 5
     assert known["completed_purchase"].isin([0, 1]).all()
+
+
+def test_missing_counts_separate_source_rows_unique_leads_and_known_labels(raw):
+    sample = raw.head(3).copy()
+    sample["price"] = [np.nan, -1.0, np.nan]
+    sample["discount_percent"] = [0, np.nan, 0]
+    sample["completed_purchase"] = [1, np.nan, 0]
+    sample = pd.concat([sample, sample.iloc[[0]].assign(source_row=999)], ignore_index=True)
+    leads, _ = clean_leads(sample)
+    summary = missing_summary(sample, leads)
+    assert summary["price"] == {
+        "raw_rows": 3,
+        "clean_leads": 3,
+        "labelled_clean_leads": 2,
+        "conversion_rate": 0.5,
+    }
+    assert summary["discount_percent"]["conversion_rate"] is None
+    assert summary["discount_percent"]["labelled_clean_leads"] == 0
+    assert "completed_purchase" not in summary
+    sample.loc[1, "price"] = 20
+    counts = missing_summary(sample, clean_leads(sample)[0])["price"]
+    assert (counts["raw_rows"], counts["clean_leads"]) == (3, 2)

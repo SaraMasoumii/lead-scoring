@@ -45,10 +45,10 @@ To refresh the queue without retraining, run `predict` again.
 | `docker compose run --rm app profile` | Data-quality report and EDA charts |
 | `docker compose run --rm app train` | Compares models, generates fold diagnostics and learning curves, then fits, registers and activates the winner. `--test-start 2026-09-01` retrains on newer data |
 | `docker compose run --rm app activate <version>` | Rolls back to an earlier model. Run `predict` afterwards: the queue keeps the old scores until then |
-| `docker compose run --rm app evaluate` | Evaluates the active model on the leads after its training period |
+| `docker compose run --rm app evaluate` | Evaluates labelled leads after training. If none are labelled, records `awaiting_labels` |
 | `docker compose run --rm app predict` | Scores all leads; `--since 2026-08-20` scores only recent ones, and the visible queue then holds only those |
 | `docker compose run --rm app monitor` | Drift checks; `--fail-on-alert` exits with code 2 for a scheduler |
-| `docker compose run --rm app audit` | Derives the stored scores again from raw data and compares them |
+| `docker compose run --rm app audit` | Replays the latest scoring batch and verifies the sales queue |
 | `docker compose run --rm --build test` | All tests, against a separate in-memory PostgreSQL |
 | `docker compose --profile test down -v` | Stops everything and deletes the database |
 
@@ -96,13 +96,15 @@ To refresh the queue without retraining, run `predict` again.
 ## What the data showed, and what I did about it
 
 50,180 rows, April to 28 August 2026. 9.2% of unique leads have a recorded purchase. The numbers are regenerated in
-[reports/data_quality.json](reports/data_quality.json).
+[reports/data_quality.json](reports/data_quality.json). For each incomplete field, the report
+counts raw rows and unique cleaned leads separately. The conversion rate uses only cleaned
+leads with that field missing and a recorded outcome.
 
 | Finding | Decision |
 |---|---|
 | 180 repeated lead IDs, identical except for a few minutes in `Created At` | Keep the first, *before* splitting, so no lead is in both training and test data |
 | August has fewer recorded purchases per lead despite similar input distributions | Use time splits and monitor outcomes as well as inputs |
-| Missing price (930), discount (542) and city (936) | Impute inside the model pipeline from training data, plus a "was missing" flag for price and discount. Price uses the median *per product*, because car-body policies cost about 2.6 times as much |
+| Missing values before → after cleaning. Price 930 → 928, discount 542 → 541, city 936 → 932 | Impute inside the model pipeline from training data, plus a "was missing" flag for price and discount. Price uses the median *per product*, because car-body policies cost about 2.6 times as much |
 | 7,135 leads have an expired policy (negative days) | Keep them: they convert at 13.1%, so this is signal and not an error |
 | 7,554 leads viewed offers but "never visited the offer page"; 18,214 had sessions in the last 7 days but a last visit over 7 days ago | The columns do not mean quite what their names say. Reported, not "fixed". `Days Since Last Visit` is also left out of the model |
 | No impossible values. Long tails, and values piled up at limits such as 360 minutes | No outliers removed. Values are clipped to the training range so that a future extreme cannot distort a score |
@@ -121,11 +123,16 @@ within 0.005 wins.
 
 | Model (mean of 3 folds) | PR-AUC | ROC-AUC | Precision, top 10% | Calibration error |
 |---|---|---|---|---|
-| Base rate | 0.095 | 0.500 | - | 0.007 |
-| Business rule (offer page, 3+ views, returning, called us, recent, policy expiring) | 0.167 | 0.693 | 22.0% | 0.006 |
+| Base rate | 0.095 | 0.500 | - | 0.002 |
+| Business rule (offer page, 3+ views, returning, called us, recent, policy expiring) | 0.167 | 0.693 | 22.0% | 0.005 |
 | **Logistic regression (selected)** | **0.208** | **0.714** | **25.1%** | **0.007** |
 | Logistic regression, balanced class weights | 0.208 | 0.714 | 25.0% | 0.347 |
 | Gradient boosting | 0.200 | 0.709 | 24.0% | 0.007 |
+
+Calibration error is the lead-weighted mean absolute gap between the average score and
+recorded conversion in each group. I use up to ten quantile groups and keep equal scores
+together. With ten or fewer distinct scores each gets its own group. The base rate has just
+one group, so its small error says little about its ability to prioritise calls.
 
 - **Why logistic regression?** It ranked buyers more accurately than gradient boosting in
   all three validation months, had low validation calibration error and supports per-lead explanations.
@@ -257,6 +264,29 @@ in a later extract. Check which zeros became purchases within an agreed window a
 scoring. Compare cohorts with equal follow-up time and test any correction on a later,
 untouched cohort with complete outcomes.
 
+### Monitoring and incomplete outcomes
+
+The [monitoring report](reports/monitoring.csv) shows two independent comparisons.
+
+| Check | August result | Reference |
+|---|---|---|
+| Conversion | 7.38% recorded, down 23.0% relative to training | Training conversion of 9.58% |
+| Calibration | 9.55% predicted vs 7.38% recorded, a ratio of 1.29 | Predicted / observed ratio of 1.00 |
+
+Each check warns at a 10% relative deviation and alerts at 20%. These are initial operating
+thresholds. Each needs 100 expected purchases among labelled leads, based on the training rate
+for conversion and the sum of predictions for calibration. A drop in conversion can trigger
+an alert even if the model tracks it perfectly. The monitor waits for 300 leads in the window.
+
+- **Pending outcomes.** A blank label stays pending. [Evaluation](reports/evaluation.json)
+  reports labelled and pending counts. Metrics use only labelled leads and may be biased if
+  early outcomes differ. With none labelled, `run-all` defers evaluation, clears stale test
+  outputs and continues scoring, input monitoring and audit.
+- **Zero recorded purchases.** Precision is zero. Undefined metrics such as lift, recall
+  and ROC-AUC are null in JSON and blank in CSV. The monitor flags a collapse once there
+  is enough volume. It omits the undefined predicted-to-observed ratio. Training and model
+  selection still need historical folds with both outcomes.
+
 ### Historical capacity by day
 
 Selecting the top 10% of each day's new leads gives 176 recorded buyers against about 155
@@ -387,8 +417,8 @@ The storage design follows Martin Kleppmann's *Designing Data-Intensive Applicat
 | Idempotent operations make retries safe | A unique checksum per file, enforced by the database, also when two loads run at once |
 | All-or-nothing output | Each load, scoring run and activation is one transaction; readers never see half a run |
 | Easy rollback | Models and scoring runs are kept; `activate` switches back after verifying the file |
-| Provenance | Each run records its model version and the last file it read, so its exact input can be read again |
-| Trust, but verify | `audit` counts rows and re-derives the latest scores. Artifact checksums are checked on every load |
+| Provenance | Every new run records the model version, last ingestion and optional `--since` cutoff |
+| Trust, but verify | `audit` counts rows in all runs. It verifies all fields in the latest batch, then independently checks queue membership, overall rank and daily rank |
 | Describe load with numbers | Before adding the learning curves, at 10 times the data (500,000 leads) on a laptop: load 36 s, train 138 s, score 77 s, under 1.5 GB of memory; one day's call list in about 30 ms |
 
 Replication, partitioning and streaming are left out on purpose: at this size, one PostgreSQL
@@ -399,9 +429,9 @@ growth would reach.
 
 The tests cover the ways this system could be quietly wrong: the target or margin reaching the
 features, a fold training on the future, imputation using new data, a malformed file damaging the
-table, a conversion drop hidden by stable inputs, purchases collapsing to zero, the sales rule beating
-every model, a modified artifact, concurrent loads, damaged rows, and
-a rerun giving different scores. CI builds the images from a clean checkout, runs the tests and the full pipeline, and
+table, a conversion drop hidden by stable inputs, calibration error changing when equal scores are
+reordered, missing labels, zero purchases, a modified artifact, concurrent loads, swapped ranks,
+incorrect sales queue membership and a rerun giving different scores. CI builds the images from a clean checkout, runs the tests and the full pipeline, and
 queries the database. The plan and its gates are in [docs/PLAN.md](docs/PLAN.md).
 
 ## Limitations
@@ -417,8 +447,9 @@ queries the database. The plan and its gates are in [docs/PLAN.md](docs/PLAN.md)
   a clean sample.
 - **Append-only data and personal data.** Nothing expires. A production system needs a retention
   period, and a way to erase a person's rows on request.
-- **No schema migrations.** The tables are created if missing. The first change to a live database
-  needs a migration tool.
+- **Older installations.** Setup adds `scoring_since` to existing databases. Older partial
+  runs lack a saved cutoff, so repeat `predict --since` before auditing one. Older model
+  bundles use the available pre-cutoff labels as the conversion reference until retraining.
 
 ## With more time
 

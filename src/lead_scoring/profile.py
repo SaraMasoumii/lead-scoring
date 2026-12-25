@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 
+import pandas as pd
 from sqlalchemy import Engine
 
 from lead_scoring import charts
@@ -15,12 +16,30 @@ from lead_scoring.reporting import write_json
 log = logging.getLogger(__name__)
 
 
+def missing_summary(raw: pd.DataFrame, leads: pd.DataFrame) -> dict:
+    """Count all rows before and all unique leads after cleaning, even with pending labels."""
+    result = {}
+    for column in raw.columns:
+        if column in {"ingestion_id", "source_row", "completed_purchase"}:
+            continue
+        before = int(raw[column].isna().sum())
+        missing = leads[column].isna()
+        if before or missing.any():
+            labelled = leads.loc[missing, "completed_purchase"].dropna()
+            result[column] = {
+                "raw_rows": before,
+                "clean_leads": int(missing.sum()),
+                "labelled_clean_leads": len(labelled),
+                "conversion_rate": float(labelled.mean()) if len(labelled) else None,
+            }
+    return result
+
+
 def profile(engine: Engine, settings: Settings, experiment: Experiment) -> dict:
     raw = read_raw_leads(engine)
     leads, report = clean_leads(raw)
     known = with_known_outcome(leads)
     target = known["completed_purchase"]
-    missing = raw.drop(columns="completed_purchase").isna().sum()
 
     # Combinations that should be rare if every column meant exactly what its name says.
     days_since_visit = known["days_since_last_visit"]
@@ -44,13 +63,8 @@ def profile(engine: Engine, settings: Settings, experiment: Experiment) -> dict:
         "cleaning": report.as_dict(),
         "conversion_rate": float(target.mean()),
         "conversion_rate_by_month": monthly.to_dict(),
-        "missing_values": {
-            column: {
-                "count": int(count),
-                "conversion_rate": float(target[known[column].isna()].mean()),
-            }
-            for column, count in missing[missing > 0].items()
-        },
+        "pending_outcomes": int(leads["completed_purchase"].isna().sum()),
+        "missing_values": missing_summary(raw, leads),
         "contradictions": {
             name: {"leads": int(mask.sum()), "conversion_rate": float(target[mask].mean())}
             for name, mask in contradictions.items()

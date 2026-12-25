@@ -289,7 +289,7 @@ def tier_conversion(tiers: pd.DataFrame, average: float, directory: Path) -> Non
     background = {"facecolor": "white", "edgecolor": "none", "pad": 1.5}
     axis.bar_label(bars, labels, padding=5, bbox=background, zorder=4)
     axis.axhline(average, color=MUTED, linewidth=1, linestyle="--", label=f"Average {average:.1%}")
-    axis.set_ylim(0, tiers["conversion_rate"].max() * 1.25)
+    axis.set_ylim(0, max(0.05, tiers["conversion_rate"].max() * 1.25))
     axis.legend(loc="upper right")
     axis.grid(axis="x", visible=False)
     _percent(axis.yaxis)
@@ -315,11 +315,27 @@ def monitoring(
     drift.set_title("Have inputs or scores shifted? (PSI against training)")
     drift.grid(axis="y", visible=False)
 
-    outcome.set_title("Do buyers match the prediction?")
+    outcome.set_title("Calibration and purchase rate")
+    rate = checks[checks["metric"] == "conversion_rate"]
+    if not rate.empty:
+        row = rate.iloc[0]
+        outcome.text(
+            0.5,
+            -0.10,
+            f"Training {row.reference_value:.2%}   →   Current {row.value:.2%}"
+            f"   ({row.status})",
+            transform=outcome.transAxes,
+            ha="center",
+            color=STATUS[row.status],
+            fontsize=10,
+        )
+
     ratio = checks[checks["metric"] == "predicted_to_observed"]
     if ratio.empty:
-        no_buyers = (checks["metric"] == "conversion_rate").any()
-        message = "ALERT: no purchases at all" if no_buyers else "Waiting for known outcomes"
+        no_buyers = (checks["metric"] == "zero_purchases").any() or (
+            not rate.empty and rate["value"].iloc[0] == 0
+        )
+        message = "No recorded purchases" if no_buyers else "Waiting for more labelled data"
         color = STATUS["alert"] if no_buyers else MUTED
         outcome.text(0.5, 0.5, message, ha="center", color=color)
         outcome.set_axis_off()
