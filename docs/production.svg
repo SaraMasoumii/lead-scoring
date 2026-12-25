@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="552" viewBox="0 0 1000 552" role="img" aria-labelledby="title description">
+  <title id="title">Proposed production workflow for telesales</title>
+  <desc id="description">Sales ranks eligible leads daily or on demand with the active model. The team joins the original scores to completed outcomes for weekly monitoring and tests a new model monthly before deciding whether to deploy it.</desc>
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif; fill: #162f47; }
+    .lane { font-size: 27px; font-weight: 700; }
+    .when { font-size: 16px; font-weight: 700; letter-spacing: 1.6px; }
+    .action { font-size: 21px; font-weight: 650; }
+    .detail { font-size: 18px; fill: #42586c; }
+    .number { font-size: 16px; font-weight: 700; fill: #fff; text-anchor: middle; }
+    .blue { fill: #185ba4; }
+    .green { fill: #087062; }
+  </style>
+  <rect width="1000" height="552" rx="18" fill="#fff"/>
+  <rect x="1" y="1" width="490" height="550" rx="17" fill="#f3f7fd" stroke="#cfdef0"/>
+  <rect x="509" y="1" width="490" height="550" rx="17" fill="#f1faf7" stroke="#c1dfd5"/>
+
+  <g transform="translate(30 0)">
+    <text class="when blue" y="40">DAILY OR ON DEMAND</text>
+    <text class="lane" y="78">Build the call queue</text>
+    <path d="M0 104H432 M18 144V456" fill="none" stroke="#c6d9ee" stroke-width="2"/>
+    <g class="blue">
+      <circle cx="18" cy="148" r="17"/><circle cx="18" cy="251" r="17"/>
+      <circle cx="18" cy="354" r="17"/><circle cx="18" cy="457" r="17"/>
+    </g>
+    <text class="number" x="18" y="154">1</text>
+    <text class="number" x="18" y="257">2</text>
+    <text class="number" x="18" y="360">3</text>
+    <text class="number" x="18" y="463">4</text>
+    <g transform="translate(53 0)">
+      <text class="action" y="155">Check eligibility in the CRM</text>
+      <text class="detail" y="184">At one cutoff, include open leads from</text>
+      <text class="detail" y="208">any day who can still be contacted.</text>
+      <text class="action" y="258">Score with the active model</text>
+      <text class="detail" y="287">Use only information available by the</text>
+      <text class="detail" y="311">cutoff. Save the inputs, score and version.</text>
+      <text class="action" y="361">Rank all eligible leads together</text>
+      <text class="detail" y="390">Sort by purchase probability. Select as</text>
+      <text class="detail" y="414">many leads as the team can call.</text>
+      <text class="action" y="464">Recheck before dialling</text>
+      <text class="detail" y="493">If a lead bought or opted out, move</text>
+      <text class="detail" y="517">to the next eligible lead.</text>
+    </g>
+  </g>
+
+  <g transform="translate(538 0)">
+    <text class="when green" y="40">WEEKLY AND MONTHLY</text>
+    <text class="lane" y="78">Review the model</text>
+    <path d="M0 104H432 M18 144V456" fill="none" stroke="#bcded3" stroke-width="2"/>
+    <g class="green">
+      <circle cx="18" cy="148" r="17"/><circle cx="18" cy="251" r="17"/>
+      <circle cx="18" cy="354" r="17"/><circle cx="18" cy="457" r="17"/>
+    </g>
+    <text class="number" x="18" y="154">1</text>
+    <text class="number" x="18" y="257">2</text>
+    <text class="number" x="18" y="360">3</text>
+    <text class="number" x="18" y="463">4</text>
+    <g transform="translate(53 0)">
+      <text class="action" y="155">Wait for complete outcomes</text>
+      <text class="detail" y="184">Once the purchase window and reporting</text>
+      <text class="detail" y="208">delay pass, link results to saved scores.</text>
+      <text class="action" y="258">Review performance weekly</text>
+      <text class="detail" y="287">Check ranking and calibration. Investigate</text>
+      <text class="detail" y="311">data delays before changing the model.</text>
+      <text class="action" y="361">Train a candidate monthly</text>
+      <text class="detail" y="390">Validate on successive months. Set aside</text>
+      <text class="detail" y="414">the latest complete cohort for comparison.</text>
+      <text class="action" y="464">Decide which model to use</text>
+      <text class="detail" y="493">Keep the active model unless the new</text>
+      <text class="detail" y="517">version improves results on that cohort.</text>
+    </g>
+  </g>
+</svg>
