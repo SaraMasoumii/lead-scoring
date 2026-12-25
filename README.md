@@ -3,9 +3,10 @@
 Estimates the probability that each abandoned lead completes a purchase, and gives the sales
 team a ranked call list in PostgreSQL.
 
-**August results.** The top 938 leads (10%) included **173 recorded buyers**, compared with
-158 for a business rule and about 69 expected at random. This is a historical comparison.
-The export cannot tell us how many extra sales a call would cause.
+**August results.** The model's top 938 leads (10%) included **173 recorded buyers**.
+At the same capacity, the [business rule](#business-rule) would select about **158** buyers
+on average and random selection about **69**. The 95% interval for the model's advantage
+over the rule includes zero. These results cannot tell us how many extra sales a call would cause.
 
 **Can sales rely on the scores?** The top 10% converted at 2.5 times the August average.
 The model predicted 9.55% overall, while the export recorded 7.38%. I kept the original model
@@ -19,8 +20,11 @@ download it first).
 
 ## Run it
 
-You need Docker with Compose v2.24 or later. Nothing else has to be installed or configured.
-Place the export supplied with the task in `data/leads.csv` before running the project.
+Use Docker with Compose v2.24 or later. To reproduce the results, place the original Okala
+export in `data/leads.csv`. The repository excludes the export. Without it, you can still
+run the tests on synthetic data with `docker compose run --rm --build test`.
+
+Run the full pipeline from the repository root with the export in place.
 
 ```bash
 docker compose run --rm --build app
@@ -118,13 +122,15 @@ leads with that field missing and a recorded outcome.
 that month. August is evaluated only after the model is chosen. These folds preserve creation
 order. The export cannot establish when the training labels became available.
 
-**Selection rule, fixed before August was evaluated.** Highest mean PR-AUC, but the simplest model
-within 0.005 wins.
+**Model selection.** I fixed the selection criterion before evaluating August. The
+[selector](src/lead_scoring/train.py) takes the first candidate in the order below whose
+mean validation average precision (PR-AUC) is within 0.005 of the best. This favours simpler
+models. Precision at call capacity and calibration are separate checks.
 
 | Model (mean of 3 folds) | PR-AUC | ROC-AUC | Precision, top 10% | Calibration error |
 |---|---|---|---|---|
 | Base rate | 0.095 | 0.500 | - | 0.002 |
-| Business rule (offer page, 3+ views, returning, called us, recent, policy expiring) | 0.167 | 0.693 | 22.0% | 0.005 |
+| [Business rule](#business-rule) | 0.167 | 0.693 | 22.0% | 0.005 |
 | **Logistic regression (selected)** | **0.208** | **0.714** | **25.1%** | **0.007** |
 | Logistic regression, balanced class weights | 0.208 | 0.714 | 25.0% | 0.347 |
 | Gradient boosting | 0.200 | 0.709 | 24.0% | 0.007 |
@@ -136,18 +142,32 @@ one group, so its small error says little about its ability to prioritise calls.
 
 - **Why logistic regression?** It ranked buyers more accurately than gradient boosting in
   all three validation months, had low validation calibration error and supports per-lead explanations.
-- **Class imbalance.** 9% positives with thousands of buyers needs no resampling. Balanced weights
-  leave the ranking unchanged and ruin the probabilities, as the table shows. The imbalance is
-  handled in the metrics instead: PR-AUC and precision at capacity, not accuracy.
-- **Features.** Four categories and nine numbers. City, device, partner, price comparisons and days
-  since last visit add nothing. Neither do engineered features such as expiry urgency, log minutes
-  and views × visit: PR-AUC stays between 0.208 and 0.209. Every training run repeats this test in
-  [reports/feature_ablation.csv](reports/feature_ablation.csv), always with logistic regression so
-  that runs stay comparable.
+- **Class imbalance.** About 9% of leads had a recorded purchase, giving several thousand positives.
+  I kept the original class mix and tested balanced weights. Weighting changed which leads
+  made the top 10% but barely moved mean validation PR-AUC (0.20821 to 0.20827). The unweighted
+  model came first under the 0.005 rule. Its calibration error was also much lower
+  (0.007 vs 0.347). See the [monthly results](reports/model_comparison.csv).
+- **Features.** I kept four categorical and nine numeric inputs. Adding city, device, partner,
+  price comparisons and days since last visit together changed PR-AUC from 0.20821 to
+  0.20803. Adding engineered features to the compact set gave 0.20849. Neither variant
+  improved precision in the top 10%. Each run repeats this
+  [comparison](reports/feature_ablation.csv) with logistic regression.
 - **No tuning search.** Settings are ordinary, fixed values. In a quick check, regularisation from
   C=0.01 to C=1 moved validation PR-AUC by less than 0.001.
 
 ![Feature effects](charts/05_feature_effects.png)
+
+### Business rule
+
+Could sales prioritise leads with a simple checklist? The [rule](src/lead_scoring/modeling.py)
+gives **two points** for visiting the offer page and **one point each** for at least three
+offer views in seven days, a previous purchase, an incoming call in the past 24 hours, abandonment
+in the past 60 minutes and a policy already expired or expiring within seven days. A logistic
+regression fitted on the point total alone converts it to a probability for comparison.
+
+I added the expiry point after reviewing the August results. The fitted logistic model
+stayed the same. The tables use the revised rule throughout. Both rankings should be fixed
+before comparing them again on a fresh month.
 
 ### How well do the models generalize?
 
@@ -156,7 +176,7 @@ data and on the next month. It covers all five candidates and the six metrics us
 [model comparison](reports/model_comparison.csv). A **positive gap** means training was better.
 For average precision (labelled PR-AUC), ROC-AUC and precision at 10%, the gap is training
 minus validation. For log loss, Brier score and calibration error, it is validation minus
-training. Gaps are calculated before rounding. Only validation scores drive model selection.
+training. Gaps are calculated before rounding. Only mean validation PR-AUC drives selection.
 
 | Average precision, mean of three folds | Train | Validation | Gap |
 |---|---:|---:|---:|
@@ -189,19 +209,20 @@ even when ranking quality changes little. ROC-AUC moved from 0.714 to 0.701.
 
 **Historical results at different call capacities** ([capacity.csv](reports/capacity.csv), [gain_over_rule.csv](reports/gain_over_rule.csv))
 
-| Call capacity | Random | Rule | Model | Model minus rule, 95% interval |
+| Call capacity | Random (expected) | Rule (expected) | Model | Model minus rule, 95% interval |
 |---|---|---|---|---|
-| 5% (469) | 35 | 80 | **103** | +11 to +38 |
-| 10% (938) | 69 | 158 | **173** | 0 to +33 |
-| 20% (1,876) | 138 | 263 | **276** | -4 to +30 |
-| 30% (2,814) | 208 | 354 | **376** | +4 to +42 |
+| 5% (469) | 35 | 80 | **103** | +10.70 to +38.37 |
+| 10% (938) | 69 | 158 | **173** | −0.03 to +32.96 |
+| 20% (1,876) | 138 | 263 | **276** | −3.85 to +30.05 |
+| 30% (2,814) | 208 | 354 | **376** | +4.28 to +41.71 |
 
-At 10% capacity the model selected 15 more recorded buyers than the rule. The interval
-includes zero, so the advantage needs confirmation on future cohorts.
+For both rankings, [evaluation](src/lead_scoring/evaluation.py) gives proportional credit
+for ties at the cutoff. If 10 slots remain for 20 equally ranked leads, each recorded buyer
+in that group counts as half. This gives the expected result of breaking ties at random.
 
-The rule was strengthened after August had been evaluated: a review noticed that it ignored policy
-expiry. That made the model's advantage smaller (the first rule reached 142). The model did not
-change. Leads that tie in the rule are counted in proportion, not by row order.
+At 938 slots, the model selected 173 recorded buyers. The revised rule's expected count was
+157.78, rounded to 158 in the table. The difference of about 15 buyers has a paired 95%
+bootstrap interval that includes zero, so the advantage needs confirmation.
 
 ![Cumulative gains](charts/06_cumulative_gains.png)
 

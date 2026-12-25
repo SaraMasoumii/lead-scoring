@@ -19,9 +19,11 @@ Each phase ends in a gate: something that can be run and that can fail.
 ## Decisions fixed before looking at August performance
 
 1. August is the final test month. It is evaluated after the model is chosen.
-2. Selection metric: mean PR-AUC across the May, June and July folds.
-3. If a simpler model is within 0.005 PR-AUC of the best, the simpler model wins.
-4. No resampling or class weighting unless it improves ranking without damaging calibration.
+2. Compute average precision (PR-AUC) for each candidate in May, June and July, then average the three scores.
+3. Choose the first candidate in simplicity order within 0.005 of the best mean PR-AUC.
+   Standard logistic regression precedes the version with balanced class weights.
+4. Keep the original class mix. Review calibration and precision at call capacity separately.
 
-Caveat: August *conversion rates* (overall and by segment) were seen during exploration, before the
-model was built. No model was scored on August until the design was fixed.
+August conversion rates were visible during exploration. The first August evaluation followed
+model selection. A subsequent revision added policy expiry to the business rule while keeping
+the fitted model unchanged. The comparison with that rule needs a fresh test period.
