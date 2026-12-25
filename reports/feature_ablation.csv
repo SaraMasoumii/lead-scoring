@@ -1,0 +1,6 @@
+feature_set,pr_auc,roc_auc,log_loss,brier,calibration_error,precision_at_10pct
+compact,0.20821,0.71419,0.28863,0.08141,0.00665,0.25072
+all_columns,0.20803,0.71283,0.28897,0.08146,0.00695,0.25036
+compact_engineered,0.20849,0.71418,0.28864,0.08140,0.00674,0.24943
+compact_with_margin,0.20864,0.71407,0.28865,0.08141,0.00718,0.24809
+compact_without_incoming_call,0.20469,0.71078,0.28955,0.08160,0.00583,0.24395

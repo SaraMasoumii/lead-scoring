@@ -1,0 +1,8 @@
+*
+!pyproject.toml
+!uv.lock
+!docker-entrypoint.sh
+!install-locked.sh
+!src
+!tests
+**/__pycache__

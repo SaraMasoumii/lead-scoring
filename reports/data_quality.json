@@ -1,0 +1,146 @@
+{
+  "cleaning": {
+    "rows_in": 50180,
+    "rows_out": 50000,
+    "rows_superseded_by_later_files": 0,
+    "duplicate_rows_removed": 180,
+    "duplicates_with_conflicting_values": 0,
+    "invalid_values_set_to_missing": 0
+  },
+  "conversion_rate": 0.09168,
+  "conversion_rate_by_month": {
+    "2026-04": 0.09761,
+    "2026-05": 0.09722,
+    "2026-06": 0.09492,
+    "2026-07": 0.09355,
+    "2026-08": 0.07377
+  },
+  "missing_values": {
+    "city": {
+      "count": 936,
+      "conversion_rate": 0.103
+    },
+    "price": {
+      "count": 930,
+      "conversion_rate": 0.09591
+    },
+    "discount_percent": {
+      "count": 542,
+      "conversion_rate": 0.08503
+    }
+  },
+  "contradictions": {
+    "offer_views_without_offer_page_visit": {
+      "leads": 7554,
+      "conversion_rate": 0.03746
+    },
+    "sessions_in_7d_but_last_visit_over_7d_ago": {
+      "leads": 18214,
+      "conversion_rate": 0.08603
+    },
+    "abandoned_within_6h_but_last_visit_over_1d_ago": {
+      "leads": 42885,
+      "conversion_rate": 0.09008
+    },
+    "policy_already_expired": {
+      "leads": 7135,
+      "conversion_rate": 0.13104
+    }
+  },
+  "margin_as_share_of_price": {
+    "carbody": [
+      0.03598,
+      0.04201
+    ],
+    "thirdparty": [
+      0.02398,
+      0.03
+    ]
+  },
+  "numeric_quantiles_0_1_50_99_100": {
+    "minutes_since_abandonment": [
+      1.0,
+      10.0,
+      83.0,
+      300.0,
+      360.0
+    ],
+    "days_to_policy_expiry": [
+      -20.0,
+      -15.0,
+      13.0,
+      41.0,
+      60.0
+    ],
+    "price": [
+      1470000.0,
+      3040000.0,
+      8470000.0,
+      29672900.0,
+      40720000.0
+    ],
+    "discount_percent": [
+      0.0,
+      0.0,
+      5.6,
+      13.6,
+      18.0
+    ],
+    "has_previous_purchase": [
+      0.0,
+      0.0,
+      0.0,
+      1.0,
+      1.0
+    ],
+    "visited_offer_page": [
+      0.0,
+      0.0,
+      1.0,
+      1.0,
+      1.0
+    ],
+    "incoming_call_last_24h": [
+      0.0,
+      0.0,
+      0.0,
+      1.0,
+      1.0
+    ],
+    "sessions_last_7d": [
+      1.0,
+      1.0,
+      3.0,
+      9.0,
+      14.0
+    ],
+    "offer_views_last_7d": [
+      0.0,
+      0.0,
+      2.0,
+      7.0,
+      12.0
+    ],
+    "price_comparisons_last_7d": [
+      0.0,
+      0.0,
+      1.0,
+      4.0,
+      9.0
+    ],
+    "days_since_last_visit": [
+      0.0,
+      0.1,
+      4.8,
+      34.2,
+      60.0
+    ],
+    "expected_margin": [
+      35300.0,
+      81600.0,
+      226500.0,
+      1159002.0,
+      1560000.0
+    ]
+  }
+}

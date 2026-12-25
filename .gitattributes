@@ -1,0 +1,4 @@
+* text=auto eol=lf
+*.png binary
+# Byte-for-byte: the loader identifies the file by its checksum.
+data/*.csv -text

@@ -1,0 +1,4 @@
+tier,leads,buyers,conversion_rate,mean_prediction
+high,870,167,0.19195,0.25221
+medium,1864,200,0.10730,0.15149
+low,6646,325,0.04890,0.05929

@@ -1,0 +1,77 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  docker:
+    # Exactly what a reviewer does, from a clean checkout.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Locked environment, lint
+        run: |
+          pipx install uv==0.14.0
+          uv sync --locked
+          uv run --locked ruff check .
+          uv run --locked ruff format --check .
+
+      - name: Use synthetic leads if this copy has no data export
+        id: data
+        run: |
+          if [ -f data/leads.csv ]; then echo "real=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          mkdir -p data
+          PYTHONPATH=src:tests uv run --locked python -c \
+            "from conftest import make_source; make_source().to_csv('data/leads.csv', index=False)"
+
+      - name: Tests, including integration tests on PostgreSQL
+        run: docker compose run --rm --build test
+
+      - name: Full pipeline
+        run: docker compose up --build --exit-code-from app
+
+      - name: Check what the pipeline stored
+        run: |
+          docker compose up --detach --wait db
+          docker compose exec -T db psql -U leads -d leads -v ON_ERROR_STOP=1 <<'SQL'
+          DO $$
+          DECLARE latest UUID := (SELECT run_id FROM ml.scoring_runs ORDER BY predicted_at DESC LIMIT 1);
+          BEGIN
+            ASSERT (SELECT count(*) FROM raw.leads)
+                 = (SELECT sum(row_count) FROM raw.ingestions), 'raw rows';
+            ASSERT (SELECT count(*) FROM ml.lead_predictions WHERE run_id = latest)
+                 = (SELECT count(DISTINCT lead_id) FROM raw.leads), 'one prediction per lead';
+            ASSERT (SELECT count(*) FROM ml.model_versions WHERE is_active) = 1, 'active model';
+            ASSERT (SELECT count(*) FROM sales.call_queue) > 0, 'call queue is empty';
+            ASSERT (SELECT min(lead_created_at) FROM sales.call_queue)
+                >= (SELECT training_end FROM ml.model_versions WHERE is_active), 'held-out only';
+          END $$;
+          SELECT lead_id, purchase_probability, priority_rank, predicted_at, model_version
+          FROM sales.call_queue ORDER BY priority_rank LIMIT 10;
+          SQL
+
+      - name: Committed reports match a fresh run
+        if: steps.data.outputs.real == 'true'
+        run: git diff --stat --exit-code -- reports
+
+      - name: Second run and single commands
+        run: |
+          docker compose run --rm app load
+          docker compose run --rm app predict --since 2026-08-20
+          docker compose run --rm app monitor
+          docker compose run --rm app audit
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: charts-and-reports
+          path: |
+            charts/
+            reports/

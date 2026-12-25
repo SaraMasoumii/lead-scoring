@@ -1,0 +1,14 @@
+segment,value,leads,conversion_rate,mean_prediction,roc_auc
+product_type,carbody,2575,0.06408,0.07605,0.70133
+product_type,thirdparty,6805,0.07744,0.10287,0.70024
+channel,CRM,1129,0.10275,0.11051,0.68417
+channel,Paid,3044,0.06307,0.08360,0.69367
+channel,Referral,1662,0.06318,0.08959,0.72352
+channel,SEO,3545,0.07870,0.10372,0.69406
+device,desktop,2520,0.06429,0.09080,0.69056
+device,mobile,6860,0.07726,0.09724,0.70429
+payment_type,bnpl,1279,0.09070,0.11177,0.71598
+payment_type,cash,5461,0.06427,0.08979,0.68819
+payment_type,installment,2640,0.08523,0.09946,0.70836
+has_previous_purchase,0.0,6451,0.05813,0.07307,0.68542
+has_previous_purchase,1.0,2929,0.10823,0.14492,0.67450

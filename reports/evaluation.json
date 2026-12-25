@@ -1,0 +1,90 @@
+{
+  "model_version": "1.0.0-logistic-b246a8f32c",
+  "test_period": [
+    "2026-08-01 00:02:00",
+    "2026-08-28 23:58:00"
+  ],
+  "metrics": {
+    "leads": 9380,
+    "conversion_rate": 0.07377,
+    "pr_auc": 0.15555,
+    "roc_auc": 0.70148,
+    "brier": 0.06655,
+    "log_loss": 0.24839,
+    "mean_prediction": 0.09551,
+    "predicted_to_observed": 1.29459,
+    "calibration_error": 0.02173,
+    "precision_at_10pct": 0.18443,
+    "lift_at_10pct": 2.5
+  },
+  "confidence_intervals_95": {
+    "pr_auc": [
+      0.13917,
+      0.17992
+    ],
+    "roc_auc": [
+      0.68296,
+      0.72138
+    ],
+    "precision_at_10pct": [
+      0.16469,
+      0.21058
+    ],
+    "predicted_to_observed": [
+      1.21589,
+      1.38377
+    ]
+  },
+  "validation_metrics": {
+    "pr_auc": 0.20821,
+    "roc_auc": 0.71419,
+    "log_loss": 0.28863,
+    "brier": 0.08141,
+    "calibration_error": 0.00665,
+    "precision_at_10pct": 0.25072
+  },
+  "business_rule_metrics": {
+    "leads": 9380,
+    "conversion_rate": 0.07377,
+    "pr_auc": 0.12458,
+    "roc_auc": 0.67905,
+    "brier": 0.06719,
+    "log_loss": 0.25218,
+    "mean_prediction": 0.09576,
+    "predicted_to_observed": 1.29796,
+    "calibration_error": 0.02198,
+    "precision_at_10pct": 0.16821,
+    "lift_at_10pct": 2.28009
+  },
+  "top_10pct_of_each_day": {
+    "model": {
+      "calls": 936,
+      "buyers_reached": 176.0
+    },
+    "business_rule": {
+      "calls": 936,
+      "buyers_reached": 154.9306
+    }
+  },
+  "recalibration_backtest": {
+    "labels_before": "2026-08-15 00:00:00",
+    "leads_used": 4741,
+    "leads_judged": 4639,
+    "log_odds_shift": -0.33317,
+    "observed_rate": 0.07717,
+    "before": {
+      "brier": 0.06934,
+      "log_loss": 0.25537,
+      "mean_prediction": 0.0968,
+      "predicted_to_observed": 1.25435,
+      "calibration_error": 0.02238
+    },
+    "after": {
+      "brier": 0.06863,
+      "log_loss": 0.25306,
+      "mean_prediction": 0.07246,
+      "predicted_to_observed": 0.93899,
+      "calibration_error": 0.01468
+    }
+  }
+}
