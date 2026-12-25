@@ -8,7 +8,7 @@ Each phase ends in a gate: something that can be run and that can fail.
 | 2 | Load into PostgreSQL | `raw.leads`, faithful to the CSV | Row count equals the CSV; repeated or concurrent loads add nothing; a malformed file changes nothing |
 | 3 | Clean | One row per lead, typed, validated | Tests: duplicates collapse deterministically, impossible values become missing, input is not mutated |
 | 4 | Features | Fixed allow-list | Tests: changing the target, margin or ID cannot change the model matrix |
-| 5 | Model selection | Rolling-origin validation on April-July | Every fold trains strictly before it validates; August is not read for selection |
+| 5 | Model selection | Rolling-origin validation on April-July | Each curve grows the training history before a fixed validation month. Only validation scores drive selection. August remains separate. |
 | 6 | Final evaluation | Metrics with confidence intervals on August | The stored artifact is the one evaluated; its checksum is verified on load |
 | 7 | Scoring | `ml.lead_predictions`, `sales.call_queue` | One prediction per lead, valid scores and tiers, consecutive ranks in both the full batch and the held-out queue |
 | 8 | Monitoring | `ml.monitoring_metrics` | Tests: shifted input alerts, a shifted conversion rate alerts, zero buyers alert, unchanged data does not |

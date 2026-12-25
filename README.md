@@ -43,7 +43,7 @@ To refresh the queue without retraining, run `predict` again.
 |---|---|
 | `docker compose run --rm app load` | Appends the CSV to `raw.leads`. Loading the same file again adds nothing. For a new file: put it in `data/` and add `--file data/<name>.csv` |
 | `docker compose run --rm app profile` | Data-quality report and EDA charts |
-| `docker compose run --rm app train` | Compares models, fits the chosen one, registers and activates it. `--test-start 2026-09-01` retrains on newer data |
+| `docker compose run --rm app train` | Compares models, generates fold diagnostics and learning curves, then fits, registers and activates the winner. `--test-start 2026-09-01` retrains on newer data |
 | `docker compose run --rm app activate <version>` | Rolls back to an earlier model. Run `predict` afterwards: the queue keeps the old scores until then |
 | `docker compose run --rm app evaluate` | Evaluates the active model on the leads after its training period |
 | `docker compose run --rm app predict` | Scores all leads; `--since 2026-08-20` scores only recent ones, and the visible queue then holds only those |
@@ -119,8 +119,8 @@ within 0.005 wins.
 | Logistic regression, balanced class weights | 0.208 | 0.714 | 25.0% | 0.347 |
 | Gradient boosting | 0.200 | 0.709 | 24.0% | 0.007 |
 
-- **Why logistic regression?** Gradient boosting did not beat it, which suggests that the effects are
-  close to additive. It is also well calibrated and lets every score be explained exactly.
+- **Why logistic regression?** It ranked buyers more accurately than gradient boosting in
+  all three validation months, had low validation calibration error and supports per-lead explanations.
 - **Class imbalance.** 9% positives with thousands of buyers needs no resampling. Balanced weights
   leave the ranking unchanged and ruin the probabilities, as the table shows. The imbalance is
   handled in the metrics instead: PR-AUC and precision at capacity, not accuracy.
@@ -133,6 +133,32 @@ within 0.005 wins.
   C=0.01 to C=1 moved validation PR-AUC by less than 0.001.
 
 ![Feature effects](charts/05_feature_effects.png)
+
+### How well do the models generalize?
+
+The [fold report](reports/generalization_gap.csv) compares each fitted model on its training
+data and on the next month. It covers all five candidates and the six metrics used in
+[model comparison](reports/model_comparison.csv). A **positive gap** means training was better.
+For average precision (labelled PR-AUC), ROC-AUC and precision at 10%, the gap is training
+minus validation. For log loss, Brier score and calibration error, it is validation minus
+training. Gaps are calculated before rounding. Only validation scores drive model selection.
+
+| Average precision, mean of three folds | Train | Validation | Gap |
+|---|---:|---:|---:|
+| Logistic regression | 0.2210 | 0.2082 | +0.0127 |
+| Gradient boosting | 0.2611 | 0.1999 | +0.0613 |
+
+Boosting fit the training leads better but ranked buyers worse in every validation month.
+The larger gap is consistent with overfitting. A small gap alone cannot rule out underfitting.
+
+![Training and validation average precision for logistic regression and gradient boosting as training history grows](charts/10_learning_curve.png)
+
+Each panel keeps the validation month fixed. Start with the most recent 20% of earlier leads,
+then extend the window backwards to 40%, 60%, 80% and 100%. Each size gets its own fitted
+preprocessing and model. The final point reuses the full fold fit. Windows with only one
+outcome class are skipped. The [curve data](reports/learning_curve.csv) show the actual sample
+sizes. Including older leads changes both sample size and recency. Changes in purchase rate
+also affect average precision. August plays no role in these diagnostics.
 
 ## Evaluation on August
 
@@ -288,7 +314,7 @@ The storage design follows Martin Kleppmann's *Designing Data-Intensive Applicat
 | Easy rollback | Models and scoring runs are kept; `activate` switches back after verifying the file |
 | Provenance | Each run records its model version and the last file it read, so its exact input can be read again |
 | Trust, but verify | `audit` counts rows and re-derives the latest scores. Artifact checksums are checked on every load |
-| Describe load with numbers | At 10 times the data (500,000 leads) on a laptop: load 36 s, train 138 s, score 77 s, under 1.5 GB of memory; one day's call list in about 30 ms |
+| Describe load with numbers | Before adding the learning curves, at 10 times the data (500,000 leads) on a laptop: load 36 s, train 138 s, score 77 s, under 1.5 GB of memory; one day's call list in about 30 ms |
 
 Replication, partitioning and streaming are left out on purpose: at this size, one PostgreSQL
 server and batches on demand are enough. Scoring reads all leads into memory, which is the first limit

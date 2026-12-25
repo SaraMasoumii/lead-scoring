@@ -24,27 +24,106 @@ log = logging.getLogger(__name__)
 # The feature comparison always uses this model, whichever is selected. It accepts every feature
 # set, and the results stay comparable between training runs.
 ABLATION_ALGORITHM = "logistic"
-REPORTED = ["pr_auc", "roc_auc", "log_loss", "brier", "calibration_error", "precision_at_10pct"]
+# A positive gap always means training performed better. PR-AUC is average precision.
+HIGHER_IS_BETTER = {
+    "pr_auc": True,
+    "roc_auc": True,
+    "log_loss": False,
+    "brier": False,
+    "calibration_error": False,
+    "precision_at_10pct": True,
+}
+REPORTED = list(HIGHER_IS_BETTER)
 
 
 @dataclass(frozen=True)
 class CrossValidation:
-    metrics: pd.DataFrame  # one row per fold
+    metrics: pd.DataFrame  # validation only, one row per fold
     predictions: pd.DataFrame  # out-of-fold: y, p
+    gaps: pd.DataFrame  # paired train and validation scores for diagnostics only
+
+
+def _fit_fold(
+    train: pd.DataFrame, validation: pd.DataFrame, algorithm: str, feature_set: str
+) -> tuple[dict, dict, np.ndarray]:
+    """Fit preprocessing and the model from scratch, using only the training window."""
+    x_train = build_features(train, feature_set)
+    y_train = train["completed_purchase"].to_numpy()
+    pipeline = CANDIDATES[algorithm](feature_set)
+    pipeline.fit(x_train, y_train)
+    p = predict_probability(pipeline, build_features(validation, feature_set))
+    training = score_metrics(y_train, predict_probability(pipeline, x_train))
+    held_out = score_metrics(validation["completed_purchase"].to_numpy(), p)
+    return training, held_out, p
+
+
+def metric_gaps(model: str, fold: str, training: dict, validation: dict) -> list[dict]:
+    return [
+        {
+            "model": model,
+            "fold": fold,
+            "train_leads": training["leads"],
+            "validation_leads": validation["leads"],
+            "metric": metric,
+            "train": training[metric],
+            "validation": validation[metric],
+            "gap": (training[metric] - validation[metric]) * (1 if higher else -1),
+        }
+        for metric, higher in HIGHER_IS_BETTER.items()
+    ]
 
 
 def cross_validate(
     development: pd.DataFrame, algorithm: str, feature_set: str, experiment: Experiment
 ) -> CrossValidation:
-    metrics, predictions = [], []
+    metrics, predictions, gaps = [], [], []
     for fold in rolling_origin_folds(development, experiment):
-        pipeline = CANDIDATES[algorithm](feature_set)
-        pipeline.fit(build_features(fold.train, feature_set), fold.train["completed_purchase"])
-        p = predict_probability(pipeline, build_features(fold.validation, feature_set))
-        y = fold.validation["completed_purchase"].to_numpy()
-        metrics.append({"fold": fold.name, **score_metrics(y, p)})
-        predictions.append(pd.DataFrame({"y": y, "p": p}))
-    return CrossValidation(pd.DataFrame(metrics), pd.concat(predictions, ignore_index=True))
+        training, validation, p = _fit_fold(fold.train, fold.validation, algorithm, feature_set)
+        metrics.append({"fold": fold.name, **validation})
+        gaps.extend(metric_gaps(algorithm, fold.name, training, validation))
+        predictions.append(
+            pd.DataFrame({"y": fold.validation["completed_purchase"].to_numpy(), "p": p})
+        )
+    return CrossValidation(
+        pd.DataFrame(metrics), pd.concat(predictions, ignore_index=True), pd.DataFrame(gaps)
+    )
+
+
+def learning_curve(
+    development: pd.DataFrame, experiment: Experiment, winner: str, gaps: pd.DataFrame
+) -> pd.DataFrame:
+    """Hold each validation month fixed and add older leads to nested training windows."""
+    comparison = "logistic" if winner == "gradient_boosting" else "gradient_boosting"
+    models = [winner, comparison]
+    # The full-window points have already been fitted during model selection.
+    full = gaps.loc[(gaps["metric"] == "pr_auc") & gaps["model"].isin(models)]
+    rows = []
+    for fold in rolling_origin_folds(development, experiment):
+        history = fold.train.sort_values("created_at", kind="stable")
+        for fraction in (0.2, 0.4, 0.6, 0.8):
+            sample = history.tail(round(fraction * len(history)))
+            if sample["completed_purchase"].nunique() < 2:
+                continue
+            for model in models:
+                training, validation, _ = _fit_fold(
+                    sample, fold.validation, model, experiment.feature_set
+                )
+                rows.append(
+                    {
+                        "model": model,
+                        "fold": fold.name,
+                        "train_fraction": fraction,
+                        "train_leads": len(sample),
+                        "validation_leads": len(fold.validation),
+                        "train_pr_auc": training["pr_auc"],
+                        "validation_pr_auc": validation["pr_auc"],
+                    }
+                )
+    endpoints = full.drop(columns=["metric", "gap"]).rename(
+        columns={"train": "train_pr_auc", "validation": "validation_pr_auc"}
+    )
+    curve = pd.concat([pd.DataFrame(rows), endpoints.assign(train_fraction=1.0)])
+    return curve.sort_values(["model", "fold", "train_fraction"], ignore_index=True)
 
 
 def select_model(mean_pr_auc: dict[str, float], tolerance: float) -> str:
@@ -76,6 +155,12 @@ def train(engine: Engine, settings: Settings, experiment: Experiment) -> ModelBu
         ", ".join(f"{k}={v:.4f}" for k, v in means.items()),
         algorithm,
     )
+
+    gaps = pd.concat([r.gaps for r in results.values()], ignore_index=True)
+    write_csv(gaps, settings.reports_dir / "generalization_gap.csv")
+    curve = learning_curve(development, experiment, algorithm, gaps)
+    write_csv(curve, settings.reports_dir / "learning_curve.csv")
+    charts.learning_curve(curve, algorithm, settings.charts_dir)
 
     ablation = []
     for name in FEATURE_SETS:

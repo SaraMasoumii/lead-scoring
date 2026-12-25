@@ -79,7 +79,12 @@ def test_full_pipeline(environment):
     # A second run gives the same model and the same scores.
     version = predictions["model_version"].iloc[0]
     charts = {p.name: p.read_bytes() for p in settings.charts_dir.glob("*.png")}
-    assert len(charts) == 9
+    assert len(charts) == 10
+    assert "10_learning_curve.png" in charts
+    reports = {
+        name: (settings.reports_dir / name).read_bytes()
+        for name in ("generalization_gap.csv", "learning_curve.csv")
+    }
     assert cli.main(["run-all"]) == 0
     assert query(engine, "SELECT model_version FROM ml.model_versions")[
         "model_version"
@@ -92,6 +97,8 @@ def test_full_pipeline(environment):
     )
     assert (spread["runs"] == 2).all() and (spread["gap"] == 0).all()
     assert charts == {p.name: p.read_bytes() for p in settings.charts_dir.glob("*.png")}
+    for name, content in reports.items():
+        assert content == (settings.reports_dir / name).read_bytes()
     # The view shows one run, not both.
     assert_sales_queue(engine, predictions)
 

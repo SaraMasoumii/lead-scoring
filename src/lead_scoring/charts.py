@@ -189,6 +189,43 @@ def model_comparison(comparison: pd.DataFrame, directory: Path) -> None:
     _save(figure, directory, "04_model_comparison", title)
 
 
+def learning_curve(curve: pd.DataFrame, winner: str, directory: Path) -> None:
+    """Compare nested windows within a fixed validation month in each panel."""
+    models = sorted(curve["model"].unique(), key=lambda name: name != winner)
+    folds = sorted(curve["fold"].unique())
+    figure, axes = plt.subplots(
+        len(models), len(folds), figsize=(4 * len(folds), 6.2), sharey=True, squeeze=False
+    )
+    for row, model in enumerate(models):
+        for col, fold in enumerate(folds):
+            axis = axes[row, col]
+            points = curve[(curve["model"] == model) & (curve["fold"] == fold)]
+            sizes = points["train_leads"]
+            training, validation = points["train_pr_auc"], points["validation_pr_auc"]
+            axis.fill_between(sizes, training, validation, color=LIGHT_BLUE, alpha=0.22, lw=0)
+            axis.plot(sizes, training, "o-", color=BLUE, lw=2, label="Train")
+            axis.plot(sizes, validation, "s--", color=ORANGE, lw=2, label="Validation")
+            axis.set_xticks(sizes, [f"{n:,}" for n in sizes], fontsize=8)
+            axis.grid(axis="x", visible=False)
+            axis.margins(x=0.1, y=0.12)
+            gap = training.iloc[-1] - validation.iloc[-1]
+            axis.set_title(f"Full history gap  {gap:+.3f}", loc="right", fontsize=9, color=MUTED)
+            if row == 0:
+                axis.set_title(f"{pd.Timestamp(fold):%B %Y}", loc="left", fontweight="bold")
+            if col == 0:
+                label = (
+                    "Logistic regression"
+                    if model == "logistic"
+                    else model.replace("_", " ").capitalize()
+                )
+                axis.set_ylabel(f"{label}\nAverage precision")
+            if row == len(models) - 1:
+                axis.set_xlabel("Training leads")
+    handles, labels = axes[0, 0].get_legend_handles_labels()
+    figure.legend(handles, labels, loc="upper right", ncols=2)
+    _save(figure, directory, "10_learning_curve", "Learning curves by validation month")
+
+
 def feature_effects(pipeline: Pipeline, directory: Path, top: int = 16) -> None:
     names = pipeline.named_steps["encode"].get_feature_names_out()
     effects = pd.Series(pipeline[-1].coef_[0], index=[n.replace("_", " ") for n in names])
