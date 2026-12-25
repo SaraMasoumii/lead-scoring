@@ -33,9 +33,9 @@ predict, monitor, audit. PostgreSQL keeps running afterwards. Then ask for the t
 docker compose exec db psql -U leads -d leads -c "SELECT lead_id, purchase_probability, priority_rank, predicted_at, model_version FROM sales.call_queue ORDER BY priority_rank LIMIT 10"
 ```
 
-All leads are ranked together, whatever day they were created. `priority_rank` can have gaps, because
-the view hides the leads the model was trained on; the order is still right. This is a simulation on
-past leads: the export does not say who was still open and contactable.
+The default run scores all 50,000 leads. The sales view keeps the 9,380 held-out leads and
+assigns consecutive ranks from 1 to 9,380. This simulates a call list on historical data.
+The export does not say who was still open and contactable.
 
 To refresh the queue without retraining, run `predict` again.
 
@@ -236,8 +236,13 @@ raw.leads ──► clean ──► features ──► train ──► artifacts
 
 `ml.lead_predictions` has one row per lead and scoring run: `lead_id`, `purchase_probability`,
 `priority_tier`, `priority_rank`, `expected_value`, `top_reasons`, `predicted_at`, `model_version`,
-`is_out_of_sample`. `sales.call_queue` is the view to use. It shows the latest run, and only leads
-the model was not trained on. Sort it by `priority_rank`.
+`is_out_of_sample`. Its `priority_rank` covers the entire scoring run.
+
+For sales, use `sales.call_queue`. It filters the latest run to leads created on or after the
+model's training cutoff, then numbers them from 1 in the original order (full-precision
+probability descending, lead ID ascending). The view rounds scores for display only.
+Filtering by `priority_rank <= 100` gives the same leads as ordering by rank and taking 100.
+`daily_rank` restarts each day and is only for daily capacity analysis.
 
 | Tier | Meaning | August leads | Actually bought |
 |---|---|---|---|

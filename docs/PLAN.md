@@ -10,7 +10,7 @@ Each phase ends in a gate: something that can be run and that can fail.
 | 4 | Features | Fixed allow-list | Tests: changing the target, margin or ID cannot change the model matrix |
 | 5 | Model selection | Rolling-origin validation on April-July | Every fold trains strictly before it validates; August is not read for selection |
 | 6 | Final evaluation | Metrics with confidence intervals on August | The stored artifact is the one evaluated; its checksum is verified on load |
-| 7 | Scoring | `ml.lead_predictions`, `sales.call_queue` | One row per lead, probabilities in [0, 1], valid tier, rank without gaps |
+| 7 | Scoring | `ml.lead_predictions`, `sales.call_queue` | One prediction per lead, valid scores and tiers, consecutive ranks in both the full batch and the held-out queue |
 | 8 | Monitoring | `ml.monitoring_metrics` | Tests: shifted input alerts, a shifted conversion rate alerts, zero buyers alert, unchanged data does not |
 | 9 | Reproducibility | Same input, same output | Two runs give the same model version, probabilities and chart files |
 | 10 | Integrity | `audit` | Stored scores are derived again from raw data; tests damage the data and expect a failure |

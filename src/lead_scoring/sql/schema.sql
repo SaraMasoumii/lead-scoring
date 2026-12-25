@@ -105,16 +105,16 @@ CREATE TABLE IF NOT EXISTS ml.monitoring_metrics (
     status         TEXT NOT NULL CHECK (status IN ('ok', 'warning', 'alert'))
 );
 
--- What the sales team reads. Only the latest run, and only leads the model was not
--- trained on. Order by priority_rank for the queue: it ranks all leads together. daily_rank is
--- only for comparing daily capacity scenarios on historical data.
+-- The stored rank orders the whole batch by full-precision probability, then lead ID.
+-- Both windows run after filtering to the latest run's held-out leads. Keep the queue
+-- rank as INTEGER so CREATE OR REPLACE also works on databases with the previous view.
 CREATE OR REPLACE VIEW sales.call_queue AS
 SELECT
     p.lead_created_at::date AS lead_date,
     row_number() OVER (
         PARTITION BY p.lead_created_at::date ORDER BY p.priority_rank
     ) AS daily_rank,
-    p.priority_rank,
+    (row_number() OVER (ORDER BY p.priority_rank))::integer AS priority_rank,
     p.priority_tier,
     p.lead_id,
     round(p.purchase_probability::numeric, 4) AS purchase_probability,

@@ -25,6 +25,24 @@ def query(engine, sql: str) -> pd.DataFrame:
         return pd.read_sql(text(sql), connection)
 
 
+def assert_sales_queue(engine, predictions: pd.DataFrame) -> None:
+    # Use unrounded probabilities, including the lead ID tie-break, as the reference order.
+    expected = predictions.loc[predictions["lead_created_at"] >= EXPERIMENT.test_start].sort_values(
+        ["purchase_probability", "lead_id"], ascending=[False, True]
+    )
+    queue = query(engine, "SELECT * FROM sales.call_queue ORDER BY priority_rank")
+    assert not queue.empty
+    assert queue["purchase_probability"].is_monotonic_decreasing
+    assert queue["lead_id"].tolist() == expected["lead_id"].tolist()
+    assert queue["priority_rank"].tolist() == list(range(1, len(expected) + 1))
+    assert (queue["daily_rank"] == queue.groupby("lead_date").cumcount() + 1).all()
+    top = query(
+        engine,
+        "SELECT lead_id FROM sales.call_queue WHERE priority_rank <= 100 ORDER BY priority_rank",
+    )
+    assert top["lead_id"].tolist() == expected["lead_id"].head(100).tolist()
+
+
 @pytest.fixture
 def environment(test_database_url, tmp_path, source, monkeypatch):
     engine = create_engine(test_database_url)
@@ -56,13 +74,7 @@ def test_full_pipeline(environment):
     assert predictions["purchase_probability"].is_monotonic_decreasing
     assert (predictions["top_reasons"].map(len) <= 3).all()
 
-    # The sales view holds only leads the model has not seen, ranked within each day.
-    queue = query(engine, "SELECT * FROM sales.call_queue")
-    assert queue["lead_created_at"].min() >= EXPERIMENT.test_start
-    assert len(queue) == predictions["is_out_of_sample"].sum()
-    first = queue[queue["daily_rank"] == 1]
-    best = queue.groupby("lead_date")["purchase_probability"].max()
-    assert (first.set_index("lead_date")["purchase_probability"] == best).all()
+    assert_sales_queue(engine, predictions)
 
     # A second run gives the same model and the same scores.
     version = predictions["model_version"].iloc[0]
@@ -81,7 +93,7 @@ def test_full_pipeline(environment):
     assert (spread["runs"] == 2).all() and (spread["gap"] == 0).all()
     assert charts == {p.name: p.read_bytes() for p in settings.charts_dir.glob("*.png")}
     # The view shows one run, not both.
-    assert len(query(engine, "SELECT * FROM sales.call_queue")) == len(queue)
+    assert_sales_queue(engine, predictions)
 
     evaluation = json.loads((settings.reports_dir / "evaluation.json").read_text())
     assert evaluation["model_version"] == version
@@ -212,7 +224,9 @@ def test_every_stage_works_when_the_sales_rule_is_the_best_model(environment, ru
         assert cli.main([command]) == 0
     assert load_active(engine, settings.artifacts_dir).algorithm == "business_rule"
     assert not stale.exists()  # the rule has no coefficients to show
-    assert query(engine, "SELECT count(*) AS n FROM sales.call_queue")["n"][0] > 0
+    predictions = query(engine, "SELECT * FROM ml.lead_predictions")
+    assert predictions["purchase_probability"].duplicated().any()
+    assert_sales_queue(engine, predictions)
     # The rule gains nothing over itself, and the report says so.
     assert (pd.read_csv(settings.reports_dir / "gain_over_rule.csv")["extra_buyers"] == 0).all()
 

@@ -50,6 +50,8 @@ jobs:
                  = (SELECT count(DISTINCT lead_id) FROM raw.leads), 'one prediction per lead';
             ASSERT (SELECT count(*) FROM ml.model_versions WHERE is_active) = 1, 'active model';
             ASSERT (SELECT count(*) FROM sales.call_queue) > 0, 'call queue is empty';
+            ASSERT (SELECT count(*) FROM sales.call_queue WHERE priority_rank <= 100)
+                = LEAST(100, (SELECT count(*) FROM sales.call_queue)), 'missing queue ranks';
             ASSERT (SELECT min(lead_created_at) FROM sales.call_queue)
                 >= (SELECT training_end FROM ml.model_versions WHERE is_active), 'held-out only';
           END $$;
